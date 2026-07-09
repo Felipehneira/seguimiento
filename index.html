@@ -76,6 +76,13 @@
   .scroll{max-height:300px; overflow-y:auto;}
   .toast{position:fixed; bottom:20px; right:20px; background:var(--green); color:#06281c; padding:10px 18px; border-radius:8px; font-weight:600; opacity:0; transition:.3s; pointer-events:none; z-index:99;}
   .toast.show{opacity:1;}
+  #dashboard .grid .card h3{cursor:pointer; display:flex; align-items:center; user-select:none;}
+  #dashboard .grid .card h3::after{content:'−'; margin-left:auto; color:var(--muted); font-size:1.1rem; padding-left:10px;}
+  #dashboard .grid .card.collapsed h3{margin-bottom:0;}
+  #dashboard .grid .card.collapsed h3::after{content:'+';}
+  .card.collapsed > *:not(h3){display:none;}
+  .btn2{background:var(--card2); border:1px solid var(--border); color:var(--muted); padding:8px 12px; border-radius:8px; cursor:pointer; font-size:.85rem;}
+  .btn2:hover{color:var(--text); border-color:var(--accent);}
   @media(max-width:600px){
     .chart-box{height:200px;}
     main{padding:12px; padding-bottom:40px;}
@@ -116,14 +123,10 @@
   <div class="kpis" id="kpis"></div>
   <div class="grid grid-2">
     <div class="card"><h3>😴 Horas de sueño</h3><div class="chart-box"><canvas id="chSueno"></canvas></div></div>
-    <div class="card">
-      <h3>🏋️ Progreso por ejercicio <span>peso máx. del día</span></h3>
-      <select id="chEjSel" style="margin-bottom:8px;"></select>
-      <div class="chart-box" style="height:200px;"><canvas id="chEjercicio"></canvas></div>
-    </div>
+    <div class="card"><h3>🏋️ Progreso de ejercicios <span>peso máx. del día</span></h3><div class="chart-box"><canvas id="chEjercicio"></canvas></div></div>
     <div class="card"><h3>💼 Trabajo vs Trayecto <span>horas/día</span></h3><div class="chart-box"><canvas id="chTiempo"></canvas></div></div>
     <div class="card"><h3>⚖️ Peso corporal</h3><div class="chart-box"><canvas id="chPeso"></canvas></div></div>
-    <div class="card"><h3>💧 Agua <span>vasos/día</span></h3><div class="chart-box"><canvas id="chAgua"></canvas></div></div>
+    <div class="card"><h3>💧 Agua <span>ml/día</span></h3><div class="chart-box"><canvas id="chAgua"></canvas></div></div>
     <div class="card"><h3>🙂 Ánimo <span>1–5</span></h3><div class="chart-box"><canvas id="chAnimo"></canvas></div></div>
     <div class="card"><h3>✅ Hábitos <span>% cumplidos</span></h3><div class="chart-box"><canvas id="chHabitos"></canvas></div></div>
     <div class="card"><h3>🍽️ Calorías <span>kcal/día</span></h3><div class="chart-box"><canvas id="chCal"></canvas></div></div>
@@ -160,6 +163,11 @@
     </div>
     <div class="card">
       <h3>Historial</h3>
+      <div class="row">
+        <div><label>Filtrar por fecha</label><input type="date" id="fltFecha"></div>
+        <div><label>Filtrar por ejercicio</label><select id="fltTipo"><option value="">Todos</option></select></div>
+        <div style="display:flex; align-items:end;"><button type="button" id="fltLimpiar" class="btn2">Limpiar filtros</button></div>
+      </div>
       <div class="scroll"><table><thead><tr><th>Fecha</th><th>Ejercicio</th><th>Peso</th><th>Reps</th><th>Series</th><th>Min</th><th></th></tr></thead><tbody id="tEj"></tbody></table></div>
     </div>
   </div>
@@ -252,7 +260,7 @@
       <h3>Registro del día</h3>
       <form id="fDia">
         <div class="row">
-          <div><label>💧 Agua (vasos)</label><input type="number" id="diAgua" min="0" placeholder="0"></div>
+          <div><label>💧 Agua (ml)</label><input type="number" id="diAgua" min="0" step="50" placeholder="0"></div>
           <div><label>⚖️ Peso corporal (kg)</label><input type="number" id="diPeso" min="0" step="0.1" placeholder="0"></div>
           <div><label>🙂 Ánimo (1–5)</label><select id="diAnimo"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></div>
         </div>
@@ -311,6 +319,28 @@ document.getElementById('rangeSel').addEventListener('click',e=>{
   rango=+e.target.dataset.d;
   document.querySelectorAll('#rangeSel button').forEach(b=>b.classList.toggle('active',b===e.target));
   renderCharts();
+});
+
+/* ───────── paneles colapsables ───────── */
+const PKEY='seguimientoPaneles';
+let paneles={}; try{ paneles=JSON.parse(localStorage.getItem(PKEY))||{}; }catch(e){}
+document.querySelectorAll('#dashboard .grid > .card').forEach((c,i)=>{
+  if(paneles[i]) c.classList.add('collapsed');
+  c.querySelector('h3').addEventListener('click',()=>{
+    c.classList.toggle('collapsed');
+    paneles[i]=c.classList.contains('collapsed');
+    localStorage.setItem(PKEY,JSON.stringify(paneles));
+    if(!c.classList.contains('collapsed')) renderCharts();
+  });
+});
+
+/* ───────── filtros historial ejercicio ───────── */
+document.getElementById('fltFecha').addEventListener('change',renderTablas);
+document.getElementById('fltTipo').addEventListener('change',renderTablas);
+document.getElementById('fltLimpiar').addEventListener('click',()=>{
+  document.getElementById('fltFecha').value='';
+  document.getElementById('fltTipo').value='';
+  renderTablas();
 });
 
 /* ───────── fechas por defecto ───────── */
@@ -392,8 +422,14 @@ function fila(cols,onDel){
 }
 function ordenar(arr){ return arr.map((x,i)=>({...x,_i:i})).sort((a,b)=>b.fecha.localeCompare(a.fecha)); }
 function renderTablas(){
+  const ft=document.getElementById('fltTipo');
+  const tiposEj=[...new Set(DB.ejercicios.map(x=>x.tipo))];
+  const prevT=ft.value;
+  ft.innerHTML='<option value="">Todos</option>'+tiposEj.map(t=>'<option>'+t+'</option>').join('');
+  if(tiposEj.includes(prevT)) ft.value=prevT;
+  const ff=document.getElementById('fltFecha').value;
   const tEj=document.getElementById('tEj');
-  tEj.innerHTML=ordenar(DB.ejercicios).map(x=>fila([fmt(x.fecha),x.tipo,x.peso!=null?x.peso+' kg':null,x.reps,x.series,x.min],"del('ejercicios',"+x._i+")")).join('')||'<tr><td colspan="7" class="empty">Sin registros</td></tr>';
+  tEj.innerHTML=ordenar(DB.ejercicios).filter(x=>(!ff||x.fecha===ff)&&(!ft.value||x.tipo===ft.value)).map(x=>fila([fmt(x.fecha),x.tipo,x.peso!=null?x.peso+' kg':null,x.reps,x.series,x.min],"del('ejercicios',"+x._i+")")).join('')||'<tr><td colspan="7" class="empty">Sin registros</td></tr>';
   const tSu=document.getElementById('tSu');
   tSu.innerHTML=ordenar(DB.sueno).map(x=>fila([fmt(x.fecha),x.desde,x.hasta,x.horas+' h'],"del('sueno',"+x._i+")")).join('')||'<tr><td colspan="5" class="empty">Sin registros</td></tr>';
   const tCo=document.getElementById('tCo');
@@ -466,7 +502,7 @@ function renderCharts(){
     {label:'Trayecto',data:porDia(DB.tiempo.filter(x=>x.tipo==='Trayecto'),'horas',fechas),borderColor:'#fbbf24'}
   ]);
   lineChart('chPeso',labels,[{label:'kg',data:diarioSerie('peso',fechas),borderColor:'#34d399'}],{zero:false});
-  lineChart('chAgua',labels,[{label:'Vasos',data:diarioSerie('agua',fechas),borderColor:'#22d3ee',backgroundColor:'rgba(34,211,238,.15)',fill:true}]);
+  lineChart('chAgua',labels,[{label:'ml',data:diarioSerie('agua',fechas),borderColor:'#22d3ee',backgroundColor:'rgba(34,211,238,.15)',fill:true}]);
   lineChart('chAnimo',labels,[{label:'Ánimo',data:diarioSerie('animo',fechas),borderColor:'#f472b6'}],{max:5});
   lineChart('chHabitos',labels,[{label:'%',data:habitosSerie(fechas),borderColor:'#34d399',backgroundColor:'rgba(52,211,153,.15)',fill:true}],{max:100});
   lineChart('chCal',labels,[{label:'kcal',data:porDia(DB.comidas,'cal',fechas),borderColor:'#fbbf24'}]);
@@ -474,19 +510,11 @@ function renderCharts(){
   renderKpis(fechas);
 }
 function renderChEjercicio(fechas,labels){
-  const sel=document.getElementById('chEjSel');
   const tipos=[...new Set(DB.ejercicios.map(x=>x.tipo))];
-  const prev=sel.value;
-  sel.innerHTML=tipos.map(t=>'<option>'+t+'</option>').join('')||'<option value="">Sin ejercicios aún</option>';
-  if(tipos.includes(prev)) sel.value=prev;
-  const tipo=sel.value;
-  const data=porDia(DB.ejercicios.filter(x=>x.tipo===tipo),'peso',fechas,false);
-  lineChart('chEjercicio',labels,[{label:'Peso máx (kg)',data,borderColor:'#4f8ef7',backgroundColor:'rgba(79,142,247,.15)',fill:true}],{zero:false});
+  const colores=['#4f8ef7','#34d399','#fbbf24','#f472b6','#a78bfa','#22d3ee','#f87171','#e8ecf4','#d85a30','#639922'];
+  const datasets=tipos.map((t,i)=>({label:t,data:porDia(DB.ejercicios.filter(x=>x.tipo===t),'peso',fechas,false),borderColor:colores[i%colores.length]}));
+  lineChart('chEjercicio',labels,datasets.length?datasets:[{label:'Peso máx (kg)',data:[]}],{zero:false});
 }
-document.getElementById('chEjSel').addEventListener('change',()=>{
-  const fechas=fechasRango(rango);
-  renderChEjercicio(fechas,fechas.map(fmt));
-});
 
 /* ───────── KPIs ───────── */
 function prom(a){ const v=a.filter(x=>x!=null); return v.length? Math.round(v.reduce((x,y)=>x+y,0)/v.length*10)/10 : null; }
@@ -496,7 +524,7 @@ function renderKpis(fechas){
     ['💼',prom(porDia(DB.tiempo.filter(x=>x.tipo==='Trabajo'),'horas',fechas)),'h trabajo prom.'],
     ['🚌',prom(porDia(DB.tiempo.filter(x=>x.tipo==='Trayecto'),'horas',fechas)),'h trayecto prom.'],
     ['🏋️',new Set(DB.ejercicios.filter(x=>fechas.includes(x.fecha)).map(x=>x.fecha)).size,'días con ejercicio'],
-    ['💧',prom(diarioSerie('agua',fechas)),'vasos agua prom.'],
+    ['💧',prom(diarioSerie('agua',fechas)),'ml agua prom.'],
     ['✅',prom(habitosSerie(fechas)),'% hábitos prom.']
   ];
   document.getElementById('kpis').innerHTML=k.map(([e,v,l])=>
