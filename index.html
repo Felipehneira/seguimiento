@@ -106,6 +106,7 @@
     <button data-tab="comidas">Comidas</button>
     <button data-tab="tiempo">Trabajo y Trayecto</button>
     <button data-tab="diario">Diario</button>
+    <button data-tab="corporal">Corporal</button>
   </nav>
 </header>
 <main>
@@ -126,6 +127,7 @@
     <div class="card"><h3>🏋️ Progreso de ejercicios <span>peso máx. del día</span></h3><div class="chart-box"><canvas id="chEjercicio"></canvas></div></div>
     <div class="card"><h3>💼 Trabajo vs Trayecto <span>horas/día</span></h3><div class="chart-box"><canvas id="chTiempo"></canvas></div></div>
     <div class="card"><h3>⚖️ Peso corporal</h3><div class="chart-box"><canvas id="chPeso"></canvas></div></div>
+    <div class="card"><h3>🧬 Composición corporal</h3><div class="chart-box"><canvas id="chCorp"></canvas></div></div>
     <div class="card"><h3>💧 Agua <span>ml/día</span></h3><div class="chart-box"><canvas id="chAgua"></canvas></div></div>
     <div class="card"><h3>🙂 Ánimo <span>1–5</span></h3><div class="chart-box"><canvas id="chAnimo"></canvas></div></div>
     <div class="card"><h3>✅ Hábitos <span>% cumplidos</span></h3><div class="chart-box"><canvas id="chHabitos"></canvas></div></div>
@@ -270,6 +272,34 @@
   </div>
 </section>
 
+<!-- ═══ CORPORAL ═══ -->
+<section id="corporal" class="tab">
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>📷 Informe de báscula <span>sube la captura de Fitdays</span></h3>
+      <input type="file" id="ocrFile" accept="image/*">
+      <p class="empty" id="ocrStatus">Al subir la imagen leo los valores automáticamente (necesita internet la primera vez). Revísalos y pulsa Guardar. También puedes escribirlos a mano.</p>
+      <form id="fCorp" style="margin-top:6px;">
+        <div class="row">
+          <div><label>Fecha</label><input type="date" id="cpFecha" required></div>
+          <div><label>Peso (kg)</label><input type="number" step="0.1" min="0" id="cpPeso" placeholder="0"></div>
+          <div><label>IMC</label><input type="number" step="0.1" min="0" id="cpImc" placeholder="0"></div>
+        </div>
+        <div class="row">
+          <div><label>Grasa corporal (%)</label><input type="number" step="0.1" min="0" id="cpGrasa" placeholder="0"></div>
+          <div><label>Grasa visceral</label><input type="number" step="0.1" min="0" id="cpVisceral" placeholder="0"></div>
+          <div><label>Masa muscular (kg)</label><input type="number" step="0.1" min="0" id="cpMusculo" placeholder="0"></div>
+        </div>
+        <button class="btn">Guardar</button>
+      </form>
+    </div>
+    <div class="card">
+      <h3>Historial</h3>
+      <div class="scroll"><table><thead><tr><th>Fecha</th><th>Peso</th><th>IMC</th><th>Grasa%</th><th>Visc.</th><th>Músc.</th><th></th></tr></thead><tbody id="tCp"></tbody></table></div>
+    </div>
+  </div>
+</section>
+
 </main>
 <div class="toast" id="toast">Guardado ✓</div>
 
@@ -280,11 +310,11 @@ const KEY='seguimientoData';
 let DB=load();
 function load(){
   try{ const d=JSON.parse(localStorage.getItem(KEY)); if(d) return migrar(d); }catch(e){}
-  return {ejercicios:[],sueno:[],comidas:[],tiempo:[],diario:{},habitos:['Ejercicio','Leer','Meditar']};
+  return {ejercicios:[],sueno:[],comidas:[],tiempo:[],diario:{},habitos:['Ejercicio','Leer','Meditar'],corporal:[]};
 }
 function migrar(d){
   d.ejercicios=d.ejercicios||[]; d.sueno=d.sueno||[]; d.comidas=d.comidas||[];
-  d.tiempo=d.tiempo||[]; d.diario=d.diario||{}; d.habitos=d.habitos||[];
+  d.tiempo=d.tiempo||[]; d.diario=d.diario||{}; d.habitos=d.habitos||[]; d.corporal=d.corporal||[];
   return d;
 }
 function save(){ localStorage.setItem(KEY,JSON.stringify(DB)); toast(); renderAll(); }
@@ -344,7 +374,7 @@ document.getElementById('fltLimpiar').addEventListener('click',()=>{
 });
 
 /* ───────── fechas por defecto ───────── */
-['ejFecha','suFecha','coFecha','tiFecha','diFecha'].forEach(id=>document.getElementById(id).value=hoy());
+['ejFecha','suFecha','coFecha','tiFecha','diFecha','cpFecha'].forEach(id=>document.getElementById(id).value=hoy());
 
 /* ───────── ejercicio ───────── */
 const ejTipo=document.getElementById('ejTipo'), ejOtro=document.getElementById('ejOtro');
@@ -411,6 +441,61 @@ function borrarHabito(h){
   DB.habitos=DB.habitos.filter(x=>x!==h); save();
 }
 
+/* ───────── corporal (OCR) ───────── */
+function parseCorporal(t){
+  t=t.replace(/,/g,'.');
+  const lines=t.split(/\n+/);
+  const findVal=re=>{
+    for(const L of lines){
+      if(re.test(L)){ const m=L.match(/(\d+\.?\d*)/); if(m) return parseFloat(m[1]); }
+    }
+    return null;
+  };
+  const f=t.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  return {
+    fecha: f? f[3]+'-'+f[2]+'-'+f[1] : null,
+    peso: findVal(/peso(?!.*muscular)/i),
+    imc: findVal(/\bIMC\b/i),
+    grasa: findVal(/grasa\s*corporal/i),
+    visceral: findVal(/grasa\s*visceral/i),
+    musculo: findVal(/masa\s*muscular/i)
+  };
+}
+document.getElementById('ocrFile').addEventListener('change',async e=>{
+  const file=e.target.files[0]; if(!file) return;
+  const st=document.getElementById('ocrStatus');
+  st.textContent='Leyendo imagen… puede tardar hasta 30 segundos.';
+  try{
+    if(!window.Tesseract){
+      await new Promise((ok,err)=>{
+        const s=document.createElement('script');
+        s.src='https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js';
+        s.onload=ok; s.onerror=()=>err(new Error('sin conexión'));
+        document.head.appendChild(s);
+      });
+    }
+    const {data}=await Tesseract.recognize(file,'spa');
+    const r=parseCorporal(data.text);
+    if(r.fecha) document.getElementById('cpFecha').value=r.fecha;
+    const campos=[['cpPeso',r.peso],['cpImc',r.imc],['cpGrasa',r.grasa],['cpVisceral',r.visceral],['cpMusculo',r.musculo]];
+    let n=0;
+    campos.forEach(([id,v])=>{ if(v!=null){ document.getElementById(id).value=v; n++; } });
+    st.textContent= n? 'Leí '+n+' de 5 valores. Revisa que estén bien y pulsa Guardar.' : 'No pude leer valores en la imagen. Escríbelos a mano y pulsa Guardar.';
+  }catch(err){
+    st.textContent='No pude procesar la imagen ('+err.message+'). Escribe los valores a mano.';
+  }
+  e.target.value='';
+});
+document.getElementById('fCorp').addEventListener('submit',e=>{
+  e.preventDefault();
+  const r={fecha:val('cpFecha'), peso:num('cpPeso'), imc:num('cpImc'), grasa:num('cpGrasa'), visceral:num('cpVisceral'), musculo:num('cpMusculo')};
+  DB.corporal=DB.corporal.filter(x=>x.fecha!==r.fecha);
+  DB.corporal.push(r);
+  if(r.peso!=null){ const d=DB.diario[r.fecha]||{habitos:{}}; d.peso=r.peso; DB.diario[r.fecha]=d; }
+  ['cpPeso','cpImc','cpGrasa','cpVisceral','cpMusculo'].forEach(i=>document.getElementById(i).value='');
+  save();
+});
+
 /* ───────── helpers form ───────── */
 function val(id){ return document.getElementById(id).value; }
 function num(id){ const v=document.getElementById(id).value; return v===''?null:+v; }
@@ -436,6 +521,8 @@ function renderTablas(){
   tCo.innerHTML=ordenar(DB.comidas).map(x=>fila([fmt(x.fecha),x.tipo,x.desc,x.cal],"del('comidas',"+x._i+")")).join('')||'<tr><td colspan="5" class="empty">Sin registros</td></tr>';
   const tTi=document.getElementById('tTi');
   tTi.innerHTML=ordenar(DB.tiempo).map(x=>fila([fmt(x.fecha),x.tipo,x.desde,x.hasta,x.horas+' h'],"del('tiempo',"+x._i+")")).join('')||'<tr><td colspan="6" class="empty">Sin registros</td></tr>';
+  const tCp=document.getElementById('tCp');
+  tCp.innerHTML=ordenar(DB.corporal).map(x=>fila([fmt(x.fecha),x.peso,x.imc,x.grasa,x.visceral,x.musculo],"del('corporal',"+x._i+")")).join('')||'<tr><td colspan="7" class="empty">Sin registros</td></tr>';
 }
 
 /* ───────── render diario ───────── */
@@ -506,6 +593,14 @@ function renderCharts(){
   lineChart('chAnimo',labels,[{label:'Ánimo',data:diarioSerie('animo',fechas),borderColor:'#f472b6'}],{max:5});
   lineChart('chHabitos',labels,[{label:'%',data:habitosSerie(fechas),borderColor:'#34d399',backgroundColor:'rgba(52,211,153,.15)',fill:true}],{max:100});
   lineChart('chCal',labels,[{label:'kcal',data:porDia(DB.comidas,'cal',fechas),borderColor:'#fbbf24'}]);
+  const corpSerie=c=>fechas.map(f=>{ const r=DB.corporal.find(x=>x.fecha===f); return r&&r[c]!=null? r[c]:null; });
+  lineChart('chCorp',labels,[
+    {label:'Peso (kg)',data:corpSerie('peso'),borderColor:'#34d399'},
+    {label:'Masa muscular (kg)',data:corpSerie('musculo'),borderColor:'#4f8ef7'},
+    {label:'IMC',data:corpSerie('imc'),borderColor:'#a78bfa'},
+    {label:'Grasa corporal %',data:corpSerie('grasa'),borderColor:'#fbbf24'},
+    {label:'Grasa visceral',data:corpSerie('visceral'),borderColor:'#f87171'}
+  ],{zero:false});
   renderChEjercicio(fechas,labels);
   renderKpis(fechas);
 }
